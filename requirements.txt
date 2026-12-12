@@ -1,0 +1,4 @@
+# 联调服务仅使用 Python 3.11 标准库（http.server / pty / termios / json ...），
+# 无需 pip 安装任何第三方依赖。Docker 镜像基于 python:3.11-slim-bookworm。
+# 本地直接运行：python3 app/server.py
+# 编译 ELF 只需 gcc（Debian 12 / gcc-12 已验证）：./scripts/build_binaries.sh

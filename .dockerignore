@@ -1,0 +1,10 @@
+.git/
+.gitignore
+run/
+**__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+*.log
+.claude/
+node_modules/

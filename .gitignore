@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 本地运行/自测产物（scripts/run_e2e.sh 会按需重建 run/）
+/run/
+*.log
+
+# 编辑器/系统
+.DS_Store
+*.swp

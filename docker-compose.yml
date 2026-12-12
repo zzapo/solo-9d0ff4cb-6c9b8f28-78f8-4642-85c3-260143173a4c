@@ -1,0 +1,40 @@
+services:
+  # 校色台同口联调 API + PTY 编排 + 网页控制台
+  joint-debug-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: color-calib-joint-debug:1.0.0
+    container_name: color-calib-joint-debug
+    ports:
+      # 宿主端口可用 CCJD_PORT 覆盖（默认 8080）
+      - "${CCJD_PORT:-8080}:8080"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8080"
+      APPENDIX_NO: "APP-A-920B01A6-2DD2-4DCE-9617-9572C8B738DB"
+      # 如挂载/替换 ELF，可覆盖：
+      # CALIB_BIN: "/app/bin/calib_head"
+      # RECORDER_BIN: "/app/bin/sample_recorder"
+    init: true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2).status==200 else 1)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 2s
+
+  # 可选：容器内一键全量验收。
+  #   docker compose --profile test run --rm selftest
+  selftest:
+    image: color-calib-joint-debug:1.0.0
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["test"]
+    depends_on:
+      joint-debug-api:
+        condition: service_healthy
+    command: ["python", "-I", "scripts/selftest.py", "http://joint-debug-api:8080"]
+    init: true

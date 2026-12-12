@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>校色台同口联调控制台 · 附录 A</title>
+<style>
+  :root {
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --line:#2d3748;
+    --txt:#e6edf3; --muted:#8b949e; --accent:#3fb950; --accent2:#58a6ff;
+    --warn:#d29922; --danger:#f85149; --purple:#bc8cff; --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt);
+    font:14px/1.5 -apple-system,"Segoe UI","Noto Sans CJK SC","Microsoft YaHei",sans-serif; }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex;
+    align-items:center; gap:14px; flex-wrap:wrap; background:linear-gradient(180deg,#11161d,#0d1117); }
+  header h1 { font-size:17px; margin:0; font-weight:650; }
+  header .sub { color:var(--muted); font-size:12px; font-family:var(--mono); }
+  .pill { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:999px;
+    font-size:12px; border:1px solid var(--line); background:var(--panel2); font-family:var(--mono); }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--muted); }
+  .dot.ok { background:var(--accent); box-shadow:0 0 8px var(--accent); }
+  .dot.run { background:var(--accent2); box-shadow:0 0 8px var(--accent2); animation:pulse 1s infinite; }
+  .dot.warn { background:var(--warn); box-shadow:0 0 8px var(--warn); }
+  .dot.bad { background:var(--danger); box-shadow:0 0 8px var(--danger); }
+  @keyframes pulse { 50% { opacity:.35; } }
+  a { color:var(--accent2); text-decoration:none; }
+  .wrap { padding:16px 20px 40px; max-width:1400px; margin:0 auto; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:12px; margin-bottom:16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .card h3 { margin:0 0 8px; font-size:12px; color:var(--muted); font-weight:600; letter-spacing:.08em; }
+  .kv { display:flex; justify-content:space-between; gap:10px; font-size:13px; padding:2px 0; }
+  .kv b { font-family:var(--mono); font-weight:600; word-break:break-all; text-align:right; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:980px){ .grid2 { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .panel h2 { margin:0 0 4px; font-size:15px; }
+  .panel .desc { color:var(--muted); font-size:12px; margin:0 0 12px; }
+  label.field { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
+  input[type=text], select { width:100%; background:#0b0f14; border:1px solid var(--line); color:var(--txt);
+    border-radius:7px; padding:9px 10px; font-family:var(--mono); font-size:13px; }
+  input:focus, select:focus { outline:none; border-color:var(--accent2); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  button { cursor:pointer; border:1px solid var(--line); background:var(--panel2); color:var(--txt);
+    border-radius:7px; padding:8px 12px; font-size:13px; transition:.12s; }
+  button:hover { border-color:var(--accent2); transform:translateY(-1px); }
+  button:disabled { opacity:.45; cursor:not-allowed; transform:none; }
+  button.primary { background:#1f6feb; border-color:#1f6feb; color:#fff; }
+  button.green { background:#238636; border-color:#238636; color:#fff; }
+  button.warn { background:#9a6700; border-color:#9a6700; color:#fff; }
+  button.danger { background:#da3633; border-color:#da3633; color:#fff; }
+  button.purple { background:#8957e5; border-color:#8957e5; color:#fff; }
+  .out { margin-top:12px; background:#0b0f14; border:1px solid var(--line); border-radius:8px;
+    padding:10px; font-family:var(--mono); font-size:12px; white-space:pre-wrap; word-break:break-all;
+    max-height:260px; overflow:auto; }
+  .out .ok { color:var(--accent); } .out .err { color:var(--danger); } .out .info { color:var(--accent2); }
+  .mono { font-family:var(--mono); }
+  .hex { color:var(--purple); font-weight:600; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; position:sticky; top:0; background:var(--panel); }
+  .logbox { max-height:300px; overflow:auto; }
+  .tag { font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); font-family:var(--mono); }
+  .tag.manual_read { color:var(--accent2); } .tag.sample_submitted { color:var(--accent); }
+  .tag.calibration_started { color:var(--purple); } .tag.calibration_progress { color:var(--accent2); }
+  .tag.calibration_completed { color:var(--accent); } .tag.calibration_aborted { color:var(--danger); }
+  .tag.legacy_trial { color:var(--warn); } .tag.switch_to_manual { color:var(--muted); }
+  .hint { font-size:12px; color:var(--muted); margin-top:8px; }
+  code { background:var(--panel2); padding:1px 6px; border-radius:4px; font-family:var(--mono); font-size:12px; }
+  .two-col-bottom { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:980px){ .two-col-bottom { grid-template-columns:1fr; } }
+  .badge-mode-manual { color:var(--accent); } .badge-mode-pending_switch { color:var(--warn); }
+  .badge-mode-calibrating { color:var(--purple); }
+  footer { color:var(--muted); font-size:12px; text-align:center; padding:10px 0 30px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>校色台 · 同口联调控制台</h1>
+  <span class="pill" id="appendix">附录号加载中…</span>
+  <span class="pill"><span class="dot ok" id="healthDot"></span><span id="healthTxt">连接中</span></span>
+  <span class="pill">PTY <b class="mono" id="ptyPath">-</b></span>
+  <span class="pill">模式 <b id="modeBadge" class="mono">-</b></span>
+  <span style="flex:1"></span>
+  <a class="pill" href="/api/contract" target="_blank">API 契约</a>
+  <a class="pill" href="/api/state" target="_blank">/api/state</a>
+</header>
+
+<div class="wrap">
+  <div class="cards">
+    <div class="card">
+      <h3>键盘录样号进程（常驻 · PID 稳定）</h3>
+      <div class="kv"><span>PID / ELF</span><b id="recPid">-</b></div>
+      <div class="kv"><span>状态</span><b id="recAlive">-</b></div>
+      <div class="kv"><span>样号缓冲</span><b class="hex" id="recBuf">-</b></div>
+      <div class="kv"><span>最近交号</span><b id="recSample">-</b></div>
+    </div>
+    <div class="card">
+      <h3>标定读取进程（calib_head ELF）</h3>
+      <div class="kv"><span>PID</span><b id="calPid">-</b></div>
+      <div class="kv"><span>阶段</span><b id="calPhase">-</b></div>
+      <div class="kv"><span>实读色码</span><b class="hex" id="calHex">-</b></div>
+      <div class="kv"><span>进度</span><b id="calGot">-</b></div>
+    </div>
+    <div class="card">
+      <h3>已收色码 / 最近残块</h3>
+      <div class="kv"><span>完整色码</span><b class="hex" id="lastColor">-</b></div>
+      <div class="kv"><span>上次标定</span><b id="lastCal">-</b></div>
+      <div class="kv"><span>待切标记</span><b id="pendingFlag">-</b></div>
+      <div class="kv"><span>轮询</span><b style="color:var(--muted)">1s</b></div>
+    </div>
+    <div class="card">
+      <h3>标准验收序列</h3>
+      <div class="kv"><span>手输演示</span><b class="hex">41 42 7F 43 0D → AC</b></div>
+      <div class="kv"><span>旧设置对照</span><b class="hex">→ 41 43 0A</b></div>
+      <div class="kv"><span>校正后标定</span><b class="hex">→ 41 42 7F 43 0D</b></div>
+      <div class="kv"><span>自测</span><b><code>python3 scripts/selftest.py</code></b></div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <section class="panel">
+      <h2>① 手输样号通道</h2>
+      <p class="desc">字节写入同一伪终端，由常驻 <code>sample_recorder</code> 读取；<code>7F</code> 退一格，<code>0D</code> 提交样号。可分次发送（逐字节）或整批发送。</p>
+      <label class="field">十六进制字节（空格 / 连续均可）</label>
+      <input type="text" id="manualHex" value="41 42 7F 43 0D">
+      <div class="row">
+        <button class="primary" onclick="sendManual(true)">逐字节分次发送</button>
+        <button onclick="sendManual(false)">整批发送</button>
+        <button onclick="fill('manualHex','41 42 7F 43 0D')">填入验收序列</button>
+        <button onclick="quickManualDemo()">一键演验收序列</button>
+      </div>
+      <div class="out" id="manualOut">（尚未发送）</div>
+    </section>
+
+    <section class="panel">
+      <h2>② 标定色码通道（五字节）</h2>
+      <p class="desc">申请标定后服务切换 raw 并拉起 <code>calib_head</code>；就绪前送色码会被 409 拒收且不改样号。强停后残块作废，录号进程不重启。</p>
+      <label class="field">切换策略</label>
+      <select id="policy">
+        <option value="pending">pending —— 样号未完报“待切”，交号后自动就绪</option>
+        <option value="preserve">preserve —— 立即就绪，结束后保留原草稿可继续改</option>
+      </select>
+      <div class="row">
+        <button class="purple" onclick="startCal()">申请标定</button>
+        <button class="warn" onclick="killCal()">强停标定 SIGKILL</button>
+        <button onclick="legacyTrial()">遗留规范设置对照试验</button>
+      </div>
+      <label class="field">色码十六进制（默认即含 7F/0D 的验收五字节）</label>
+      <input type="text" id="colorHex" value="41 42 7F 43 0D">
+      <div class="row">
+        <button class="green" onclick="sendColor(true)">逐字节送色码</button>
+        <button class="green" onclick="sendColor(false)">整批送色码</button>
+        <button onclick="fill('colorHex','01 02 03 04 05')">填入 01..05</button>
+      </div>
+      <div class="out" id="colorOut">（尚未发送）</div>
+    </section>
+  </div>
+
+  <div class="two-col-bottom">
+    <section class="panel">
+      <h2>事件流</h2>
+      <p class="desc">服务端内存事件环（<code>GET /api/events?after=N</code>），下面自动增量刷新。</p>
+      <div class="logbox">
+        <table><thead><tr><th>#</th><th>类型</th><th>详情</th></tr></thead>
+        <tbody id="eventRows"><tr><td colspan="3" style="color:var(--muted)">等待事件…</td></tr></tbody></table>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>原始状态 JSON</h2>
+      <p class="desc"><code>GET /api/state</code> 的实时快照。</p>
+      <div class="out" id="stateJson" style="max-height:380px">加载中…</div>
+    </section>
+  </div>
+
+  <div class="panel">
+    <h2>命令行联调示例</h2>
+    <div class="out" id="curlHint" style="max-height:none">
+# 健康与状态
+curl -s http://127.0.0.1:8080/api/state | jq .
+
+# 手输逐字节（7F 退格、0D 交号）
+for h in 41 42 7F 43 0D; do
+  curl -s -X POST http://127.0.0.1:8080/api/manual/keys -d "{\"hex\":\"$h\"}" | jq .
+done
+
+# 待切流程：先打草稿，再申请标定；交号后自动就绪，再送五字节
+curl -s -X POST http://127.0.0.1:8080/api/calibration/start -d '{"policy":"pending"}'
+curl -s -X POST http://127.0.0.1:8080/api/calibration/bytes  -d '{"hex":"41 42 7F 43 0D"}'
+
+# 强停读了两字节的标定进程
+curl -s -X POST http://127.0.0.1:8080/api/calibration/kill
+
+# 遗留对照：应读到 41430A
+curl -s -X POST http://127.0.0.1:8080/api/diagnose/legacy -d '{"hex":"41 42 7F 43 0D"}'
+
+# 一键全量验收（Docker 起好后在宿主执行）
+python3 scripts/selftest.py http://127.0.0.1:8080</div>
+  </div>
+</div>
+
+<footer>color-calib-joint-debug · 附录号 <span id="footerAppendix">APP-A-920B01A6…</span> · 同一 PTY · 真实 Linux ELF 读取进程 · Docker Compose</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let lastEventSeq = 0;
+
+function fill(id, v){ $(id).value = v; }
+
+function tokens(hex){
+  const compact = hex.replace(/0x/gi,'').replace(/[\s,;:|]+/g,' ').trim();
+  if (compact.includes(' ')) return compact.split(' ').filter(Boolean);
+  const clean = compact.replace(/[^0-9a-fA-F]/g,'');
+  if (clean.length % 2 === 1) return ['0'+clean];
+  const out=[]; for (let i=0;i<clean.length;i+=2) out.push(clean.slice(i,i+2));
+  return out;
+}
+
+async function api(path, body){
+  const opt = { method: body===undefined?'GET':'POST',
+    headers:{'Content-Type':'application/json'} };
+  if (body!==undefined) opt.body = JSON.stringify(body);
+  const r = await fetch(path, opt);
+  let j=null; try{ j = await r.json(); }catch(e){ j={_raw:await r.text()}; }
+  return { status:r.status, json:j };
+}
+
+function renderOut(el, lines, kind){
+  el.innerHTML = lines.map(l => {
+    if (typeof l==='string') return `<div class="${kind||''}">${escapeHtml(l)}</div>`;
+    return `<div class="${l.cls||''}">${escapeHtml(l.text)}</div>`;
+  }).join('');
+}
+function escapeHtml(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function jshort(o){ return JSON.stringify(o,null,2); }
+
+async function sendManual(step){
+  const hs = tokens($('manualHex').value);
+  const out=$('manualOut'); const lines=[];
+  if (!hs.length){ renderOut(out,[{text:'没有可发送的字节',cls:'err'}]); return; }
+  if (step){
+    for (const h of hs){
+      const {status,json:j} = await api('/api/manual/keys',{hex:h});
+      if (status!==200){ lines.push({text:`✗ ${h} -> HTTP ${status} ${j?.error?.code||''} ${j?.error?.message||''}`,cls:'err'}); }
+      else { lines.push({text:`→ 送 ${h}：读取PID=${j.pid} 实读=${j.read_hex} 样号=${j.sample_hex||'(空)'}${j.sample.submitted?(' 交号='+j.sample.submitted.text):''}`,cls:'ok'}); }
+      renderOut(out,lines); await new Promise(r=>setTimeout(r,90));
+    }
+  } else {
+    const {status,json:j} = await api('/api/manual/keys',{hex:$('manualHex').value});
+    if (status!==200) renderOut(out,[{text:`✗ HTTP ${status} ${j?.error?.code||''} ${j?.error?.message||''}`,cls:'err'}]);
+    else renderOut(out,[{text:`整批发送 ${j.sent.hex}：读取PID=${j.pid}\n实读字节=${j.read_hex}\n缓冲=${j.sample.buffer_hex}(${j.sample.buffer_text||''}) 交号=${j.sample.submitted?j.sample.submitted.hex:''}`,cls:'ok'}]);
+  }
+  refresh();
+}
+
+async function quickManualDemo(){
+  $('manualHex').value='41 42 7F 43 0D';
+  await sendManual(true);
+}
+
+async function startCal(){
+  const policy=$('policy').value;
+  const out=$('colorOut');
+  const {status,json:j} = await api('/api/calibration/start',{policy});
+  if (status!==200){ renderOut(out,[{text:`申请失败 HTTP ${status}: ${JSON.stringify(j)}`,cls:'err'}]); }
+  else if (j.status==='pending_switch'){
+    renderOut(out,[{text:`⏳ 待切：${j.message_zh}\n当前样号缓冲=${j.sample.buffer_hex}（${j.sample.buffer_text}）\n请在左侧完成 7F/0D；交号后本面板自动就绪。`,cls:'info'}]);
+  } else {
+    renderOut(out,[{text:`✅ 标定就绪：PID=${j.calibration.pid} exe=${j.calibration.exe}\n策略=${j.policy} 草稿=${j.sample.buffer_hex||'(空)'}`,cls:'ok'}]);
+  }
+  refresh();
+}
+
+async function sendColor(step){
+  const hs = tokens($('colorHex').value);
+  const out=$('colorOut'); const lines=[];
+  if (!hs.length){ renderOut(out,[{text:'没有可发送的字节',cls:'err'}]); return; }
+  if (step){
+    for (const h of hs){
+      const {status,json:j} = await api('/api/calibration/bytes',{hex:h});
+      if (status===409){ lines.push({text:`✗ 拒收 ${h}：${j?.error?.code} ${j?.error?.message}（样号缓冲=${j?.error?.sample_buffer_hex??'?'}）`,cls:'err'}); }
+      else if (status!==200){ lines.push({text:`✗ ${h} -> HTTP ${status} ${j?.error?.code||''}`,cls:'err'}); }
+      else { lines.push({text:`→ 色码 ${h}：标定PID=${j.pid} 已实读=${j.read_hex} (${j.color_code.got}/${j.color_code.want})${j.color_code.complete?' 完整 ✅':''}`,cls:'ok'}); }
+      renderOut(out,lines); await new Promise(r=>setTimeout(r,90));
+    }
+  } else {
+    const {status,json:j} = await api('/api/calibration/bytes',{hex:$('colorHex').value});
+    if (status===409) renderOut(out,[{text:`✗ 拒收：${j.error.code} ${j.error.message}`,cls:'err'}]);
+    else if (status!==200) renderOut(out,[{text:`✗ HTTP ${status} ${JSON.stringify(j)}`,cls:'err'}]);
+    else renderOut(out,[{text:`整批色码 ${j.sent.hex}：PID=${j.pid}\n实读=${j.read_hex} complete=${j.color_code.complete}\nresult=${JSON.stringify(j.calibration.result)}`,cls:'ok'}]);
+  }
+  refresh();
+}
+
+async function killCal(){
+  const out=$('colorOut');
+  const {status,json:j} = await api('/api/calibration/kill',{});
+  if (status!==200) renderOut(out,[{text:`强停失败 HTTP ${status}: ${JSON.stringify(j)}`,cls:'err'}]);
+  else renderOut(out,[{text:`💥 ${j.message_zh}\n强停PID=${j.killed_pid} 残块=${j.residual.hex}（已作废）\n录号PID=${j.recorder.pid}（未重启）缓冲=${j.recorder.buffer_hex||'(空)'}`,cls:'warn'}]);
+  refresh();
+}
+
+async function legacyTrial(){
+  const out=$('colorOut');
+  renderOut(out,[{text:'运行遗留规范设置对照（约 1 秒）…',cls:'info'}]);
+  const {status,json:j} = await api('/api/diagnose/legacy',{hex:'41 42 7F 43 0D',step_delay_ms:15,timeout_ms:600});
+  if (status!==200) renderOut(out,[{text:`对照试验失败 HTTP ${status}: ${JSON.stringify(j)}`,cls:'err'}]);
+  else renderOut(out,[{text:`对照结果：发送 ${j.sent.hex}\n读取进程PID=${j.reader.pid}（${j.reader.exe}）\n实读字节=${j.read_hex}（${j.got} 字节）\n可成块=${j.block_formable}\n${j.conclusion_zh}`,cls:'warn'}]);
+  refresh();
+}
+
+async function refresh(){
+  try{
+    const r = await fetch('/api/state'); const j = await r.json();
+    const s = j.state || j;
+    $('healthDot').className='dot ok'; $('healthTxt').textContent='服务正常';
+    $('appendix').textContent='附录号 '+s.appendix_no;
+    $('footerAppendix').textContent=s.appendix_no;
+    $('ptyPath').textContent=s.pty.path;
+    const mb=$('modeBadge'); mb.textContent=s.mode; mb.className='mono badge-mode-'+s.mode;
+    const rec=s.recorder||{};
+    $('recPid').textContent = rec.pid + '  ' + (rec.exe||'').split('/').pop();
+    $('recAlive').innerHTML = rec.alive ? '<span style="color:var(--accent)">alive</span> '+(rec.paused?'· paused':'· reading') : '<span style="color:var(--danger)">dead</span>';
+    $('recBuf').textContent = (rec.buffer_hex||'') + (rec.buffer_text?('  ['+rec.buffer_text+']'):'');
+    const ls=rec.last_submitted; $('recSample').textContent = ls ? (ls.hex+' = '+ls.text) : '-';
+    const cal=s.calibration;
+    if (cal){
+      $('calPid').textContent = cal.pid + '  ' + (cal.exe||'').split('/').pop();
+      $('calPhase').innerHTML = `<span class="tag">${cal.phase}</span>`;
+      $('calHex').textContent = cal.hex || '(尚无字节)';
+      $('calGot').textContent = `${cal.got}/${cal.want}`;
+    } else {
+      const lc=s.last_calibration;
+      $('calPid').textContent = lc ? ('上次 '+lc.pid) : '-';
+      $('calPhase').innerHTML = lc ? `<span class="tag ${lc.phase==='aborted'?'calibration_aborted':'calibration_completed'}">${lc.phase}</span>` : '-';
+      $('calHex').textContent = lc ? (lc.hex||'') : '-';
+      $('calGot').textContent = lc ? `${lc.got}/${lc.want}` : '-';
+    }
+    const lcc=s.last_color_code;
+    $('lastColor').textContent = lcc ? (lcc.hex+' (PID '+lcc.pid+')') : '—';
+    const lc2=s.last_calibration;
+    $('lastCal').textContent = lc2 ? `${lc2.phase} ${lc2.hex||''}` : '—';
+    $('pendingFlag').textContent = s.pending_switch ? '是（待切）' : '否';
+    $('stateJson').textContent = jshort(j);
+    loadEvents();
+  }catch(e){
+    $('healthDot').className='dot bad'; $('healthTxt').textContent='连接失败';
+  }
+}
+
+async function loadEvents(){
+  const r = await fetch('/api/events?after='+lastEventSeq+'&limit=100');
+  const j = await r.json();
+  const rows=$('eventRows');
+  const evs=j.events||[];
+  if (lastEventSeq===0 && evs.length===0){ /* keep placeholder */ }
+  if (evs.length){
+    if (lastEventSeq===0) rows.innerHTML='';
+    for (const e of evs){
+      lastEventSeq = Math.max(lastEventSeq, e.seq);
+      const d=e.detail||{};
+      const detail = JSON.stringify(d);
+      const tr=document.createElement('tr');
+      tr.innerHTML = `<td class="mono" style="color:var(--muted)">${e.seq}</td>
+        <td><span class="tag ${e.type}">${e.type}</span></td>
+        <td class="mono" style="font-size:11px">${escapeHtml(detail)}</td>`;
+      rows.appendChild(tr);
+    }
+    while (rows.children.length>200) rows.removeChild(rows.firstChild);
+  }
+}
+
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>
