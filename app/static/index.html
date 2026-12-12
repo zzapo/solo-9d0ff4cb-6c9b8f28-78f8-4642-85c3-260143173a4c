@@ -66,6 +66,9 @@
   .tag.calibration_started { color:var(--purple); } .tag.calibration_progress { color:var(--accent2); }
   .tag.calibration_completed { color:var(--accent); } .tag.calibration_aborted { color:var(--danger); }
   .tag.legacy_trial { color:var(--warn); } .tag.switch_to_manual { color:var(--muted); }
+  .tag.light_off, .tag.lightbox_exit { color:var(--danger); }
+  .tag.light_relight, .tag.light_change, .tag.blink_scheduled { color:var(--warn); }
+  .tag.calibration_hold_waiting, .tag.calibration_hold_released { color:var(--purple); }
   .hint { font-size:12px; color:var(--muted); margin-top:8px; }
   code { background:var(--panel2); padding:1px 6px; border-radius:4px; font-family:var(--mono); font-size:12px; }
   .two-col-bottom { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
@@ -111,6 +114,13 @@
       <div class="kv"><span>轮询</span><b style="color:var(--muted)">1s</b></div>
     </div>
     <div class="card">
+      <h3>灯箱模拟进程（light_box ELF · 初始日光）</h3>
+      <div class="kv"><span>PID / 状态</span><b id="lbPid">-</b></div>
+      <div class="kv"><span>当前光 / 亮灭</span><b id="lbState">-</b></div>
+      <div class="kv"><span>闪灭挂起</span><b id="lbPending">-</b></div>
+      <div class="kv"><span>需重标白板</span><b id="lbRecal">-</b></div>
+    </div>
+    <div class="card">
       <h3>标准验收序列</h3>
       <div class="kv"><span>手输演示</span><b class="hex">41 42 7F 43 0D → AC</b></div>
       <div class="kv"><span>旧设置对照</span><b class="hex">→ 41 43 0A</b></div>
@@ -142,8 +152,19 @@
         <option value="pending">pending —— 样号未完报“待切”，交号后自动就绪</option>
         <option value="preserve">preserve —— 立即就绪，结束后保留原草稿可继续改</option>
       </select>
+      <label class="field">标定用途（不选=通用，照旧）</label>
+      <select id="kind">
+        <option value="generic">generic —— 不选“标白板/测样”，行为照旧</option>
+        <option value="whiteboard">whiteboard —— 标白板（读齐设为白板基准）</option>
+        <option value="sample">sample —— 测样（按白板与灯光给有效/重测结论）</option>
+      </select>
+      <label class="field" style="display:flex;align-items:center;gap:8px;">
+        <input type="checkbox" id="holdAfter" style="width:auto">
+        hold_after_full：读完第五字节后暂停上报，等待 /api/calibration/release 放行
+      </label>
       <div class="row">
         <button class="purple" onclick="startCal()">申请标定</button>
+        <button class="green" onclick="releaseHold()">放行暂停(hold)</button>
         <button class="warn" onclick="killCal()">强停标定 SIGKILL</button>
         <button onclick="legacyTrial()">遗留规范设置对照试验</button>
       </div>
@@ -156,6 +177,35 @@
       </div>
       <div class="out" id="colorOut">（尚未发送）</div>
     </section>
+  </div>
+
+  <div class="panel">
+    <h2>③ 灯箱模拟（独立 light_box ELF · 初始日光）</h2>
+    <p class="desc">经 API 切换日光/暖光，或安排延时闪灭（自行熄灭片刻再恢复熄灭前的同一种光）。
+      测样途中可“立即换光（提示重测）”或“等本次读完/中止再换”。所有亮灭/换光都进入与标定字节同一时间轴。</p>
+    <div class="row">
+      <button class="green" onclick="lbLight('daylight')">切日光 daylight</button>
+      <button class="warn" onclick="lbLight('warm')">切暖光 warm</button>
+      <button onclick="lbLight('daylight','after_read')">读完再切日光</button>
+      <button onclick="lbLight('warm','after_read')">读完再切暖光</button>
+    </div>
+    <label class="field">闪灭：熄灭毫秒 off_ms / 延时毫秒 delay_ms</label>
+    <div class="row">
+      <input type="text" id="blinkOff" value="300" style="max-width:160px">
+      <input type="text" id="blinkDelay" value="0" style="max-width:160px">
+      <button class="danger" onclick="lbBlink()">安排闪灭 BLINK</button>
+      <button onclick="lbTimeline()">刷新当前会话时间轴</button>
+    </div>
+    <div class="out" id="lbOut">（尚未操作灯箱）</div>
+  </div>
+
+  <div class="panel">
+    <h2>④ 白板基准 / 样片结论</h2>
+    <p class="desc">以最近一次读齐的白板为准；从白板首字节到样片末字节须一直亮着同一种光，否则给出重测原因。</p>
+    <div class="row">
+      <button onclick="lbRecords()">刷新白板/样片记录</button>
+    </div>
+    <div class="out" id="recOut" style="max-height:340px">（暂无记录）</div>
   </div>
 
   <div class="two-col-bottom">
@@ -261,15 +311,82 @@ async function quickManualDemo(){
 
 async function startCal(){
   const policy=$('policy').value;
+  const kind=$('kind').value;
+  const hold_after_full=$('holdAfter').checked;
   const out=$('colorOut');
-  const {status,json:j} = await api('/api/calibration/start',{policy});
+  const {status,json:j} = await api('/api/calibration/start',{policy,kind,hold_after_full});
   if (status!==200){ renderOut(out,[{text:`申请失败 HTTP ${status}: ${JSON.stringify(j)}`,cls:'err'}]); }
   else if (j.status==='pending_switch'){
     renderOut(out,[{text:`⏳ 待切：${j.message_zh}\n当前样号缓冲=${j.sample.buffer_hex}（${j.sample.buffer_text}）\n请在左侧完成 7F/0D；交号后本面板自动就绪。`,cls:'info'}]);
   } else {
-    renderOut(out,[{text:`✅ 标定就绪：PID=${j.calibration.pid} exe=${j.calibration.exe}\n策略=${j.policy} 草稿=${j.sample.buffer_hex||'(空)'}`,cls:'ok'}]);
+    renderOut(out,[{text:`✅ 标定就绪：PID=${j.calibration.pid} exe=${j.calibration.exe}\n用途=${j.kind} 策略=${j.policy} 暂停上报=${j.hold_after_full} 草稿=${j.sample.buffer_hex||'(空)'} 灯光=${j.lightbox.state}`,cls:'ok'}]);
   }
   refresh();
+}
+
+async function releaseHold(){
+  const out=$('colorOut');
+  const {status,json:j} = await api('/api/calibration/release',{});
+  if (status!==200){ renderOut(out,[{text:`放行失败 HTTP ${status}: ${JSON.stringify(j)}`,cls:'err'}]); }
+  else {
+    const v=j.sample_verdict;
+    renderOut(out,[{text:`▶️ 已放行：mode=${j.mode}`+(v?(`\n样片结论 accepted=${v.accepted} 白板=${v.whiteboard_session_id||'-'} 原因=${(v.retry_reasons||[]).join(';')||'无'}`):''),cls:'ok'}]);
+  }
+  refresh();
+}
+
+async function lbLight(light, when='immediate'){
+  const out=$('lbOut');
+  const {status,json:j} = await api('/api/lightbox/light',{light,when});
+  if (status!==200){ renderOut(out,[{text:`换光失败 HTTP ${status}: ${JSON.stringify(j)}`,cls:'err'}]); }
+  else {
+    renderOut(out,[{text:`💡 请求 ${light}（${when}）\n当前状态=${j.state_after} 延时=${j.deferred_until_relight||j.deferred||false} 恢复目标=${j.resume_state}\n${j.note_zh||''}`,cls:'ok'}]);
+  }
+  refresh();
+}
+
+async function lbBlink(){
+  const off=parseInt($('blinkOff').value||'300',10);
+  const delay=parseInt($('blinkDelay').value||'0',10);
+  const out=$('lbOut');
+  const {status,json:j} = await api('/api/lightbox/blink',{off_ms:off,delay_ms:delay});
+  if (status!==200){ renderOut(out,[{text:`闪灭失败 HTTP ${status}: ${JSON.stringify(j)}`,cls:'err'}]); }
+  else {
+    renderOut(out,[{text:`⏱ BLINK off_ms=${j.off_ms} delay_ms=${j.delay_ms} 恢复光=${j.resume_state} 挂起=${j.pending_blink}\n${j.warning_zh||''}`,cls:'warn'}]);
+  }
+  refresh();
+}
+
+async function lbTimeline(){
+  const out=$('lbOut');
+  const st = (await api('/api/state')).json;
+  const s = st.state || st;
+  const sid = s.calibration ? s.calibration.session_id
+            : (s.last_calibration ? s.last_calibration.session_id : null);
+  if (!sid){ renderOut(out,[{text:'尚无标定会话可查时间轴',cls:'err'}]); return; }
+  const {status,json:j} = await api('/api/timeline?session_id='+encodeURIComponent(sid));
+  if (status!==200){ renderOut(out,[{text:`时间轴失败 HTTP ${status}: ${JSON.stringify(j)}`,cls:'err'}]); return; }
+  const lines=[`会话=${j.session_id} 标定PID=${j.calibration_pid} 灯箱PID=${j.lightbox_pid} kind=${j.kind}`,
+    `首字节=${j.first_byte_at} 末字节=${j.last_byte_at}`];
+  for (const r of (j.timeline||[])){
+    if (r.type==='byte_read') lines.push(`  ${r.ts.toFixed(4)} calib#${r.pid} 字节#${r.detail.byte_index}=${r.detail.hex} 灯=${r.detail.lightbox_state}`);
+    else lines.push(`  ${r.ts.toFixed(4)} light#${r.pid} ${r.type} 状态=${r.detail.state||''}`);
+  }
+  renderOut(out, lines.map(t=>({text:t})));
+}
+
+async function lbRecords(){
+  const {status,json:j} = await api('/api/records');
+  if (status!==200){ $('recOut').textContent='记录失败 '+JSON.stringify(j); return; }
+  const lines=[];
+  lines.push(`需重标白板 need_recalibrate=${j.need_recalibrate}；待执行换光=${JSON.stringify(j.pending_light_when_done)}`);
+  const wb=j.current_whiteboard;
+  lines.push(`当前白板：${wb?`${wb.session_id} light=${wb.light_at_start} valid=${wb.valid} hex=${wb.hex}`:'（无）'}`);
+  for (const s of (j.samples||[]).slice(-8)){
+    lines.push(`样片 ${s.session_id} kind=${s.kind} accepted=${s.accepted} 白板=${s.whiteboard_session_id||'-'} 光=${s.light_at_start}→${s.light_at_end}`);
+    if (!s.accepted) lines.push(`    重测原因：${(s.retry_reasons||[]).join('；')}`);
+  }
+  $('recOut').innerHTML = lines.map(escapeHtml).join('<br>');
 }
 
 async function sendColor(step){
@@ -342,6 +459,15 @@ async function refresh(){
     const lc2=s.last_calibration;
     $('lastCal').textContent = lc2 ? `${lc2.phase} ${lc2.hex||''}` : '—';
     $('pendingFlag').textContent = s.pending_switch ? '是（待切）' : '否';
+    const lb=s.lightbox||{};
+    $('lbPid').innerHTML = (lb.pid||'-') + '  ' + (lb.alive?'<span style="color:var(--accent)">alive</span>':'<span style="color:var(--danger)">dead</span>');
+    $('lbState').innerHTML = lb.state==='off'
+      ? '<span style="color:var(--danger)">熄灭 off</span>'
+      : `<span style="color:var(--accent)">${lb.state||'-'}</span>`;
+    $('lbPending').textContent = lb.pending_blink ? '是（闪灭挂起）' : '否';
+    $('lbRecal').innerHTML = s.need_recalibrate
+      ? '<span style="color:var(--warn)">是 · 下张先重标</span>'
+      : '<span style="color:var(--muted)">否</span>';
     $('stateJson').textContent = jshort(j);
     loadEvents();
   }catch(e){

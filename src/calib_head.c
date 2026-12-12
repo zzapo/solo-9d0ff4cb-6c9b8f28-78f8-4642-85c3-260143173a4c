@@ -5,13 +5,18 @@
  *       (stdin) 原样读取标定头送来的五字节色码，并把实读结果以 JSON 输出。
  *
  * 用法：
- *   calib_head [read] <n> [--timeout-ms <ms>]
+ *   calib_head [read] <n> [--timeout-ms <ms>] [--hold-after-full]
  *   calib_head                      # 等价于 calib_head read 5（阻塞等满 5 字节）
  *
  * 环境变量：
  *   CALIB_PROGRESS_FD=<fd>         每收到一个 read() 块，向该 fd 写一行进度 JSON
+ *   CALIB_HOLD_FD=<fd>             与 --hold-after-full 配合：读满后在该 fd 上
+ *                                  阻塞等一行放行指令（读到任意数据即放行，
+ *                                  典型为 "RELEASE\n"），随后才输出最终 JSON。
+ *                                  联调服务据此实现“读完第五字节后暂停上报，
+ *                                  再放行”。
  *
- * stdout 输出且仅输出一行最终 JSON：
+ * stdout 输出且仅输出一行最终 JSON（hold 模式下为放行之后）：
  *   {"pid":..,"want":5,"got":5,"complete":true,"hex":"0102030405",
  *    "bytes":[1,2,3,4,5],"chunks":["0102","030405"], ...}
  *
@@ -76,20 +81,29 @@ static void emit_progress(int pfd, pid_t pid, int want,
 int main(int argc, char **argv) {
     int want = 5;
     int timeout_ms = -1;
+    int hold_after_full = 0;
     int ai = 1;
     int pfd = -1;
+    int hfd = -1;
     pid_t pid = getpid();
     const char *penv;
 
     signal(SIGPIPE, SIG_IGN);
 
+    /* stdout/stderr 经管道被服务接收（非 TTY），关闭 stdio 全缓冲，
+       保证进度与 hold/result JSON 每行立即可读。 */
+    setvbuf(stdout, NULL, _IONBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+
     /* 帮助优先：允许 calib_head --help / -h（无论是否带 read 子命令） */
     for (int k = 1; k < argc; k++) {
         if (!strcmp(argv[k], "-h") || !strcmp(argv[k], "--help")) {
             fprintf(stderr,
-                    "usage: %s [read <n>] [--timeout-ms <ms>]\n"
+                    "usage: %s [read <n>] [--timeout-ms <ms>] [--hold-after-full]\n"
                     "  read exactly <n> raw bytes from stdin (default 5)\n"
-                    "  env CALIB_PROGRESS_FD=<fd> emits per-read progress JSON\n",
+                    "  env CALIB_PROGRESS_FD=<fd> emits per-read progress JSON\n"
+                    "  env CALIB_HOLD_FD=<fd> with --hold-after-full: block after\n"
+                    "  a full read until the fd is readable (release gate)\n",
                     argv[0]);
             return 0;
         }
@@ -102,10 +116,15 @@ int main(int argc, char **argv) {
     for (; ai < argc; ai++) {
         if (!strcmp(argv[ai], "--timeout-ms") && ai + 1 < argc) {
             timeout_ms = atoi(argv[++ai]);
+        } else if (!strcmp(argv[ai], "--hold-after-full")) {
+            hold_after_full = 1;
         } else if (!strcmp(argv[ai], "-h") || !strcmp(argv[ai], "--help")) {
             fprintf(stderr,
-                    "usage: %s [read <n>] [--timeout-ms <ms>]\n"
-                    "  read exactly <n> raw bytes from stdin (default 5)\n",
+                    "usage: %s [read <n>] [--timeout-ms <ms>] [--hold-after-full]\n"
+                    "  read exactly <n> raw bytes from stdin (default 5)\n"
+                    "  env CALIB_PROGRESS_FD=<fd> emits per-read progress JSON\n"
+                    "  env CALIB_HOLD_FD=<fd> with --hold-after-full: block after\n"
+                    "  a full read until the fd is readable (release gate)\n",
                     argv[0]);
             return 0;
         } else {
@@ -119,6 +138,12 @@ int main(int argc, char **argv) {
     }
     penv = getenv("CALIB_PROGRESS_FD");
     if (penv && *penv) pfd = atoi(penv);
+    penv = getenv("CALIB_HOLD_FD");
+    if (penv && *penv) hfd = atoi(penv);
+    if (hold_after_full && hfd < 0) {
+        fprintf(stderr, "calib_head: --hold-after-full needs CALIB_HOLD_FD\n");
+        return 2;
+    }
 
     fprintf(stderr,
             "[calib_head pid=%d] calibration reader online: want=%d bytes, "
@@ -191,15 +216,41 @@ int main(int argc, char **argv) {
     char *hex = malloc(2 * got + 1);
     if (hex) hex_encode(buf, got, hex);
 
-    /* 最终结果：stdout 一行 JSON（联调服务按行解析）。 */
+    int held_back = 0;
+    if (hold_after_full && complete && hfd >= 0) {
+        /* 已读满五字节：暂停上报，阻塞在放行闸门上（CALIB_HOLD_FD）。
+           服务写入任意字节（典型 "RELEASE\n"）或关闭该 fd 后才继续。 */
+        held_back = 1;
+        dprintf(pfd < 0 ? STDERR_FILENO : pfd,
+                "{\"event\":\"hold_waiting\",\"pid\":%d,\"want\":%d,\"got\":%zu,"
+                "\"hex\":\"%s\"}\n", (int)pid, want, got, hex ? hex : "");
+        fprintf(stderr,
+                "[calib_head pid=%d] full read (%zu bytes); holding result, "
+                "waiting release on fd %d\n", (int)pid, got, hfd);
+        char gate[16];
+        for (;;) {
+            ssize_t gr = read(hfd, gate, sizeof(gate));
+            if (gr > 0) break;                 /* 收到放行指令 */
+            if (gr == 0) break;                /* 闸门关闭，兜底放行 */
+            if (errno != EINTR) break;
+        }
+        dprintf(pfd < 0 ? STDERR_FILENO : pfd,
+                "{\"event\":\"hold_released\",\"pid\":%d,\"got\":%zu}\n",
+                (int)pid, got);
+        fprintf(stderr, "[calib_head pid=%d] release received, emitting result\n",
+                (int)pid);
+    }
+
+    /* 最终结果：stdout 一行 JSON（联调服务按行解析；hold 模式下为放行之后）。 */
     printf("{\"event\":\"result\",\"pid\":%d,\"want\":%d,\"got\":%zu,"
            "\"complete\":%s,\"timed_out\":%s,\"eof\":%s,\"io_error\":%s,"
-           "\"hex\":\"%s\",\"bytes\":",
+           "\"held_back\":%s,\"hex\":\"%s\",\"bytes\":",
            (int)pid, want, got,
            complete ? "true" : "false",
            timed_out ? "true" : "false",
            eof_seen ? "true" : "false",
            io_error ? "true" : "false",
+           held_back ? "true" : "false",
            hex ? hex : "");
     write_bytes_array(stdout, buf, got);
     fputs(",\"chunks\":[", stdout);

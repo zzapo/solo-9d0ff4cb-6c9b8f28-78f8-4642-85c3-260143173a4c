@@ -8,11 +8,11 @@ E2E_PORT="${E2E_PORT:-8099}"
 E2E_HOST="${E2E_HOST:-127.0.0.1}"
 BASE="http://${E2E_HOST}:${E2E_PORT}"
 
-echo "== [1/3] 构建 ELF =="
+echo "== [1/4] 构建 ELF =="
 ./scripts/build_binaries.sh
 
 mkdir -p run
-echo "== [2/3] 启动服务 ${BASE} =="
+echo "== [2/4] 启动服务 ${BASE} =="
 # 本脚本启动的子进程由下方 trap 负责回收；不做按命令行的 pkill，
 # 以免误杀命令行中恰好含有 "app/server.py" 字样的外层 shell。
 # 若端口已被占用（例如手工起过服务），直接给出明确提示。
@@ -41,10 +41,14 @@ for _ in $(seq 1 60); do
   sleep 0.1
 done
 
-echo "== [3/3] 运行自测 =="
+echo "== [3/4] 运行原始联调自测 =="
 set +e
 python3 scripts/selftest.py "${BASE}"
-RC=$?
+RC1=$?
+echo "== [4/4] 运行灯箱/白板/测样自测 =="
+python3 scripts/selftest_lightbox.py "${BASE}"
+RC2=$?
+RC=$(( RC1 + RC2 ))
 set -e
 
 if [ "${RC}" -ne 0 ]; then

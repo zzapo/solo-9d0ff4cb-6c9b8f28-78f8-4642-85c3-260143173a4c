@@ -77,4 +77,39 @@ $CURL "$BASE/api/state" | j '{mode, recorder:{pid:.recorder.pid, buffer:.recorde
                               last_color:.last_color_code.hex,
                               last_cal:{pid:.last_calibration.pid, phase:.last_calibration.phase,
                                         hex:.last_calibration.hex}}'
-echo; echo "演示完成。完整断言见：python3 scripts/selftest.py $BASE"
+echo; echo "== 8. 灯箱：初始日光、切暖光、延时闪灭（恢复同一种光） =="
+$CURL "$BASE/api/lightbox/state" | j '{pid:.lightbox.pid, state:.lightbox.state, lit:.lightbox.lit}'
+$CURL -X POST "$BASE/api/lightbox/light" -d '{"light":"warm"}' \
+  | j '{requested, state_after, resume_state}'
+$CURL -X POST "$BASE/api/lightbox/blink" -d '{"off_ms":300,"delay_ms":150}' \
+  | j '{off_ms, delay_ms, resume_state, pending_blink}'
+sleep 0.6
+$CURL "$BASE/api/lightbox/state" | j '{state:.lightbox.state, lit:.lightbox.lit}'
+
+echo; echo "== 9. 标白板 -> 测样（同光常亮，给白板会话号） =="
+$CURL -X POST "$BASE/api/calibration/start" -d '{"policy":"preserve","kind":"whiteboard"}' >/dev/null
+for h in 11 22 33 44 55; do
+  $CURL -X POST "$BASE/api/calibration/bytes" -d "{\"hex\":\"$h\"}" >/dev/null
+done
+$CURL -X POST "$BASE/api/calibration/start" -d '{"policy":"preserve","kind":"sample"}' >/dev/null
+for h in 61 62 63 64 65; do
+  $CURL -X POST "$BASE/api/calibration/bytes" -d "{\"hex\":\"$h\"}" >/dev/null
+done
+$CURL "$BASE/api/records" | j '{whiteboard:.current_whiteboard.session_id,
+                                last_sample:{accepted:.samples[-1].accepted,
+                                             whiteboard:.samples[-1].whiteboard_session_id,
+                                             reasons:.samples[-1].retry_reasons}}'
+
+echo; echo "== 10. hold_after_full：读满暂停上报，再放行 =="
+$CURL -X POST "$BASE/api/calibration/start" \
+  -d '{"policy":"preserve","kind":"sample","hold_after_full":true}' >/dev/null
+for h in 71 72 73 74 75; do
+  $CURL -X POST "$BASE/api/calibration/bytes" -d "{\"hex\":\"$h\"}" >/dev/null
+done
+$CURL "$BASE/api/state" | j '{phase:.calibration.phase, holding:.calibration.holding, got:.calibration.got}'
+$CURL -X POST "$BASE/api/calibration/release" -d '{}' \
+  | j '{released, mode, accepted:.sample_verdict.accepted, wb:.sample_verdict.whiteboard_session_id}'
+
+echo; echo "演示完成。完整断言见："
+echo "  python3 scripts/selftest.py $BASE"
+echo "  python3 scripts/selftest_lightbox.py $BASE"

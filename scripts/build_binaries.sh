@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# 编译联调所需的两个 Linux ELF：
+# 编译联调所需的三个 Linux ELF：
 #   bin/calib_head      标定头五字节色码读取程序（附录 A 交付物）
 #   bin/sample_recorder 键盘录样号常驻进程（7F 退格 / 0D 交号）
+#   bin/light_box       独立灯箱模拟进程（初始日光，可切光/延时闪灭）
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,5 +17,8 @@ $CC_BIN $CFLAGS src/calib_head.c -o bin/calib_head
 echo "==> compiling sample_recorder"
 $CC_BIN $CFLAGS src/sample_recorder.c -o bin/sample_recorder
 
-file bin/calib_head bin/sample_recorder
+echo "==> compiling light_box"
+$CC_BIN $CFLAGS src/light_box.c -o bin/light_box
+
+file bin/calib_head bin/sample_recorder bin/light_box
 echo "==> done"

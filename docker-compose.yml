@@ -36,5 +36,7 @@ services:
     depends_on:
       joint-debug-api:
         condition: service_healthy
-    command: ["python", "-I", "scripts/selftest.py", "http://joint-debug-api:8080"]
+    command: ["sh", "-c",
+              "python -I scripts/selftest.py http://joint-debug-api:8080 && \
+               python -I scripts/selftest_lightbox.py http://joint-debug-api:8080"]
     init: true

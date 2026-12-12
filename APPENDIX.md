@@ -8,7 +8,7 @@
 | 联调服务版本 | `1.0.0` |
 | 交付日期 | 2026-12-12 |
 | 启动方式 | `docker compose up --build -d`（默认端口 8080） |
-| 验收脚本 | `scripts/selftest.py`（73 项断言，当前全部通过） |
+| 验收脚本 | `scripts/selftest.py`（73 项）+ `scripts/selftest_lightbox.py`（54 项），当前全部通过 |
 
 > 说明：本次平台归档（初始提交 `72eaa4a`）为空树，未随包提供标定 ELF 与
 > 附录正文；因此本附录号与标定 ELF 由本交付一并给出——ELF 源码、编译脚本、
@@ -78,6 +78,41 @@ SIGKILL）后服务投递 `RESUME` 并发 `SIGCONT`，本进程继续编辑同�
 状态管道（`REC_STATUS_FD`）逐块上报
 `{"event":"state","read_hex":...,"buffer_hex":...,"submit":...}`。
 
+### A.1.3 灯箱模拟进程 `bin/light_box`（新增）
+
+- 源码：[`src/light_box.c`](src/light_box.c)（C11，无第三方依赖）
+- 二进制：[`bin/light_box`](bin/light_box)
+- 格式：同为本机 x86-64 ELF；**独立运行**，初始灯光为**日光（daylight）**。
+- 由联调服务在启动时拉起一次（异常退出会自动重拉，初始仍为日光），PID 经
+  `GET /api/lightbox/state` 与 `GET /api/processes` 暴露。
+
+**职责与契约**：经 stdin 逐行接收命令，stdout 每行输出一个 JSON 事件，
+内部用 `CLOCK_MONOTONIC` 打 `mono_ms` 时刻（服务据此换算到与标定字节相同的
+墙钟时间轴）。stdout/stderr 已 `setvbuf(_IONBF)` 关闭全缓冲，保证管道下
+事件实时可读。
+
+| stdin 命令 | 作用 | stdout 事件 |
+|---|---|---|
+| `PING` | 健康探测 | `pong` |
+| `LIGHT daylight\|warm` | 立即切光；熄灭时改恢复目标 | `state` / `light_deferred_until_relight` |
+| `BLINK <off_ms> [delay_ms]` | 延时后熄灭片刻，再恢复**熄灭前的同一种光** | `blink_scheduled`、`off`、`relight`、`state` |
+| `STATE` | 输出完整状态 | `state_reply` |
+| `QUIT` | 结束进程 | `exit` |
+
+独立核验：
+
+```bash
+./bin/light_box --demo 200          # 自灭 200ms 再亮（不读 stdin）
+printf 'LIGHT warm\nBLINK 300 150\nSTATE\nQUIT\n' | ./bin/light_box
+```
+
+### A.1.4 `calib_head` 的暂停上报闸门（新增）
+
+`calib_head` 新增 `--hold-after-full` 与环境变量 `CALIB_HOLD_FD`：读满
+第 N 字节后不立即输出最终 JSON，而是在该 fd 上阻塞等放行（读到任意字节，
+典型 `RELEASE\n`；fd 关闭也兜底放行），随后才输出带 `"held_back":true` 的
+最终结果。联调服务据此实现“读完第五字节后暂停上报，再放行”。
+
 ---
 
 ## A.2 端口与字节约定
@@ -109,13 +144,35 @@ SIGKILL）后服务投递 `RESUME` 并发 `SIGCONT`，本进程继续编辑同�
 `scripts/selftest.py` 对 S1–S10 及接口形态共 **73 项断言**，最近一次
 本地运行结果：`PASS=73 FAIL=0`（`scripts/run_e2e.sh` 自动复现）。
 
+### A.3.1 灯箱 / 白板 / 测样验收序列（新增，L 系列）
+
+| 编号 | 场景 | 操作 | 预期观测 |
+|---|---|---|---|
+| L1 | 灯箱初始日光 | `GET /api/lightbox/state` | `state=daylight, lit=true`，返回灯箱 PID 与 ELF 路径 |
+| L2 | 切光 | `LIGHT warm` / `LIGHT daylight` | 状态实时切换；非法光种 400 |
+| L3 | 延时闪灭 | `BLINK off=250 delay=150` | 延时后 `off`，到点 `relight` 恢复**熄灭前同一种光** |
+| W1 | 缺省 generic 照旧 | `start` 不带 kind | 不产生白板/样片判定记录，旧行为不变 |
+| W2 | 白板+多样片 | 白板后连测两张（同光常亮） | 样片 `accepted=true`，均引用同一白板会话号 |
+| W3 | 测样途中闪灭 | 读到一半 `BLINK` | 样片 `accepted=false`，给 `LIGHT_INTERRUPTED` 等重测原因 |
+| W4 | 换光失效与重标 | 暖光下用日白板测样 → 重标暖光白板 | 先判重测；重标后新样片 accepted 引用新白板 |
+| W5 | 两字节强停沿用 | 重标白板读两字节即 kill，照明没变 | `whiteboard_kept=true`，沿用原白板会话号 |
+| W6 | 两字节强停不沿用 | 同上但期间换光 | `whiteboard_kept=false`，`need_recalibrate=true` |
+| W7 | 途中换光两策略 | `immediate` / `after_read` | 立即换光提示重测；after_read 读完才换、下张先重标 |
+| H1 | 暂停上报 | `hold_after_full=true` 读满五字节 | 进程存活、`phase=holding`，`release` 后才出结果并回手输 |
+| H2 | 暂停期换光 | holding 中 `LIGHT` 再 `release` | 不影响该张结论（accepted），但下一张须先重标白板 |
+| T1 | 同一时间轴 | `GET /api/timeline?session_id=..` | 同时间轴给出实读首末字节与灯箱亮灭/换光，含两个 PID |
+
+`scripts/selftest_lightbox.py` 对 L/W/H/T 系列共 **54 项断言**，最近一次
+本地运行结果：`PASS=54 FAIL=0`。
+
 ## A.4 复现实验命令
 
 ```bash
 docker compose up --build -d
-python3 scripts/selftest.py http://127.0.0.1:8080     # 宿主
-docker compose --profile test run --rm selftest       # 容器网络内
-scripts/demo_curl.sh http://127.0.0.1:8080            # 逐步 curl 演示
+python3 scripts/selftest.py http://127.0.0.1:8080            # 宿主：73 项
+python3 scripts/selftest_lightbox.py http://127.0.0.1:8080   # 宿主：54 项
+docker compose --profile test run --rm selftest              # 容器网络内（两套）
+scripts/demo_curl.sh http://127.0.0.1:8080                   # 逐步 curl 演示
 ```
 
 ## A.5 安全与边界说明
@@ -123,6 +180,8 @@ scripts/demo_curl.sh http://127.0.0.1:8080            # 逐步 curl 演示
 - 服务仅绑定运维指定地址；无鉴权（联调工具，默认监听容器内 8080 并由
   Compose 映射到宿主）。如需暴露到不可信网络，请在 Compose 前加反向代理
   与访问控制。
-- 两个 ELF 均由本仓库 C 源码在交付环境/镜像内编译，未使用任何下载的
+- 三个 ELF 均由本仓库 C 源码在交付环境/镜像内编译，未使用任何下载的
   第三方二进制；`bin/` 下二进制可随时用 `scripts/build_binaries.sh` 重建。
-- 强停只发送 `SIGKILL` 给当前标定子进程；录号进程与服务自身不受影响。
+- 强停只发送 `SIGKILL` 给当前标定子进程；录号进程、灯箱进程与服务自身不受
+  影响。灯箱进程异常退出时服务会自动重拉（初始仍为日光），并在时间轴记录
+  `lightbox_restart`。

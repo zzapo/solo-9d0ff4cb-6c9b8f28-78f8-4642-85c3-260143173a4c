@@ -5,15 +5,23 @@
 >
 > 本仓库交付：一个可经 **Docker Compose** 启动的联调服务、一份带附录号的
 > 附录交付单（[`APPENDIX.md`](APPENDIX.md)）、标定用的 **Linux ELF 程序**
-> [`bin/calib_head`](bin/calib_head)（源码 [`src/calib_head.c`](src/calib_head.c)），
-> 以及常驻键盘录号进程 ELF [`bin/sample_recorder`](bin/sample_recorder)
-> （源码 [`src/sample_recorder.c`](src/sample_recorder.c)）。
+> [`bin/calib_head`](bin/calib_head)（源码 [`src/calib_head.c`](src/calib_head.c)）、
+> 常驻键盘录号进程 ELF [`bin/sample_recorder`](bin/sample_recorder)
+> （源码 [`src/sample_recorder.c`](src/sample_recorder.c)），以及独立运行的
+> **灯箱模拟 ELF** [`bin/light_box`](bin/light_box)
+> （源码 [`src/light_box.c`](src/light_box.c)，初始日光）。
 
 校色台平时用键盘录样号（`7F` 退一格、`0D` 提交）；接上标定头后，**同一个
 输入口（同一个伪终端）** 要原样收五字节色码。色码缺字节时，维修员需要看到
 “标定程序实际读到了什么”。本服务把这条链路做成可分次喂字节、可观测
 **读取进程 PID / 实读字节 / 已收样号或色码** 的 HTTP 联调 API，并完整实现
 任务书要求的切换、拒收、待切、强停作废与进程不重启等语义。
+
+在五字节标定之上，本版新增“**标白板 / 测样 + 灯箱联动**”：标定申请可选
+`kind=whiteboard|sample`（不选照旧），服务随附独立灯箱模拟进程，可经 API
+切日光/暖光、安排延时闪灭，并按“**从白板首字节到样片末字节须一直亮着同一
+种光**”自动给出每张样片的白板会话号或重测原因，同时在同一时间轴对齐标定
+实读字节与灯箱亮灭/换光时刻（含两个 PID）。
 
 ---
 
@@ -47,7 +55,7 @@ python3 scripts/selftest.py http://127.0.0.1:8080
 ### 不使用 Docker 直接运行（Debian 12 / gcc 12 已验证）
 
 ```bash
-./scripts/build_binaries.sh          # 生成 bin/calib_head、bin/sample_recorder
+./scripts/build_binaries.sh          # 生成 bin/calib_head、bin/sample_recorder、bin/light_box
 python3 app/server.py                # 默认 0.0.0.0:8080；PORT=8099 可改
 python3 scripts/selftest.py http://127.0.0.1:8080
 # 或一键： ./scripts/run_e2e.sh       # 自动构建 + 起 127.0.0.1:8099 + 全量自测
@@ -59,10 +67,13 @@ python3 scripts/selftest.py http://127.0.0.1:8080
 
 浏览器打开 `http://<服务地址>:8080/`（[`app/static/index.html`](app/static/index.html)，
 零外部依赖）：实时显示 PTY 路径、录号进程 PID/ELF/样号缓冲、标定进程
-PID/阶段/实读 hex、最近色码、事件流与原始状态 JSON；可点击完成全部场景：
+PID/阶段/实读 hex、最近色码、**灯箱进程 PID/亮灭/光种/闪灭挂起、白板基准与
+样片结论**、事件流与原始状态 JSON；可点击完成全部场景：
 
 - 手输字节（逐字节分次或整批），一键演练 `41 42 7F 43 0D`；
-- 选择 `pending` / `preserve` 策略申请标定、逐字节送色码、SIGKILL 强停；
+- 选择 `pending` / `preserve` 策略、`generic`/`whiteboard`/`sample` 用途与
+  `hold_after_full` 申请标定、逐字节送色码、放行暂停、SIGKILL 强停；
+- 灯箱切日光/暖光（立即或读完再换）、安排延时闪灭、查看合并时间轴；
 - 运行“遗留规范设置对照试验”，直观看到旧设置下标定程序只读到 `41 43 0A`。
 
 ---
@@ -82,9 +93,15 @@ PID/阶段/实读 hex、最近色码、事件流与原始状态 JSON；可点击
 | GET | `/api/events?after=N` | 事件流增量拉取 |
 | GET | `/api/processes` | 读取进程 PID 与 `/proc/<pid>/exe` 指向的 ELF |
 | POST | `/api/manual/keys` | 向**手输通道**送一批键字节；`7F` 退格、`0D` 交号 |
-| POST | `/api/calibration/start` | 申请标定，body `{"policy":"pending"\|"preserve"}` |
+| POST | `/api/calibration/start` | 申请标定，body `{"policy":"pending"\|"preserve","kind":"generic"\|"whiteboard"\|"sample","hold_after_full":bool}` |
 | POST | `/api/calibration/bytes` | 向**标定通道**送色码字节；未就绪 → `409` |
-| POST | `/api/calibration/kill` | `SIGKILL` 强停标定进程，残块作废，回手输 |
+| POST | `/api/calibration/kill` | `SIGKILL` 强停标定进程，残块作废，回手输；白板两字节强停且照明没变则沿用原白板 |
+| POST | `/api/calibration/release` | 放行“读满第五字节暂停上报”的标定程序，使其输出最终结果 |
+| GET | `/api/lightbox/state` | 灯箱进程 PID / 亮灭 / 当前光种 / 闪灭挂起状态 |
+| POST | `/api/lightbox/light` | 切日光/暖光；`when=immediate`（途中换光提示重测）或 `after_read`（读完/中止再换） |
+| POST | `/api/lightbox/blink` | 延时闪灭：`{"off_ms":300,"delay_ms":0}`，自灭片刻后恢复熄灭前的同一种光 |
+| GET | `/api/timeline?session_id=cal-..` | 按会话号在同一时间轴给出标定实读首末字节与灯箱亮灭/换光（含两个 PID） |
+| GET | `/api/records` | 白板记录、每张样片结论（白板会话号或重测原因）、重标标记 |
 | POST | `/api/diagnose/legacy` | 旧“手输规范设置”对照：真实 `calib_head` 读同一序列 |
 | POST | `/api/send` | 统一发送入口，`channel=auto\|manual\|calibration` |
 
@@ -180,6 +197,72 @@ PID/阶段/实读 hex、最近色码、事件流与原始状态 JSON；可点击
 （当前 **73 项检查全部通过**），并可在 Docker 网络内对
 `http://joint-debug-api:8080` 运行。
 
+### 4.7 “标白板 / 测样”选项与灯箱联动（不选时照旧）
+
+`POST /api/calibration/start` 在 `policy` 之外新增两个可选字段：
+
+| 字段 | 取值 | 说明 |
+|---|---|---|
+| `kind` | `generic`（默认）/ `whiteboard` / `sample` | 不选 `generic` 时与旧版完全一致；`whiteboard`=标白板，`sample`=测样 |
+| `hold_after_full` | `true`/`false` | 读满第五字节后暂停上报，等 `/api/calibration/release` 放行 |
+
+随服务拉起独立灯箱 ELF（**初始日光**），经 API 控制：
+
+```bash
+# 查灯箱进程 PID / 状态
+curl -s $B/api/lightbox/state
+# 切日光 / 暖光（途中立即换光会提示重测）
+curl -s -X POST $B/api/lightbox/light -d '{"light":"warm"}'
+# 等本次读完或中止再换（读取期间灯箱不变）
+curl -s -X POST $B/api/lightbox/light -d '{"light":"daylight","when":"after_read"}'
+# 延时 150ms 后熄灭 300ms，再自动恢复熄灭前的同一种光
+curl -s -X POST $B/api/lightbox/blink -d '{"off_ms":300,"delay_ms":150}'
+```
+
+### 4.8 白板基准与样片结论（给白板会话号或重测原因）
+
+- 以**最近一次读齐的白板**为当前基准（`GET /api/records -> current_whiteboard`）。
+- 样片有效当且仅当**从白板首字节到样片末字节一直亮着同一种光**；有效时
+  `samples[].accepted=true` 并给 `whiteboard_session_id`，否则给
+  `retry_reasons`（熄灭、换光、光种不符、缺白板、需重标等）。
+
+```bash
+curl -s -X POST $B/api/calibration/start -d '{"policy":"preserve","kind":"whiteboard"}'
+for h in 11 22 33 44 55; do curl -s -X POST $B/api/calibration/bytes -d "{\"hex\":\"$h\"}"; done
+curl -s -X POST $B/api/calibration/start -d '{"policy":"preserve","kind":"sample"}'
+for h in 61 62 63 64 65; do curl -s -X POST $B/api/calibration/bytes -d "{\"hex\":\"$h\"}"; done
+curl -s $B/api/records   # accepted=true + whiteboard_session_id
+```
+
+### 4.9 重标白板只读两字节即强停：照明没变则沿用原白板
+
+重标 `kind=whiteboard` 时若只读两字节就 `/kill`：服务比对该部分读取窗口内
+的灯箱时间轴——**照明没变 → `whiteboard_kept=true` 并沿用原白板会话号**；
+期间换过光/灭过 → 不沿用并要求重标。
+
+### 4.10 同一时间轴：标定实读首末字节 × 灯箱亮灭/换光（双 PID）
+
+`GET /api/timeline?session_id=cal-..` 返回合并时间轴，每条事件带 `source`
+（`calib_head`/`light_box`）、对应进程 `pid`、墙钟 `ts`；字节事件含当时
+灯箱状态，灯箱事件含 off/relight/change，可直接看出“哪些字节是在灭灯时读的”。
+
+### 4.11 读满暂停上报（hold）与放行；暂停期间换光不影响本张
+
+```bash
+curl -s -X POST $B/api/calibration/start \
+  -d '{"policy":"preserve","kind":"sample","hold_after_full":true}'
+# 送满五字节后：calib_head 存活、phase=holding，不输出最终 JSON
+curl -s $B/api/state | jq '.calibration | {phase,holding,got}'
+curl -s -X POST $B/api/lightbox/light -d '{"light":"warm"}'   # 暂停期间换光
+curl -s -X POST $B/api/calibration/release                    # 放行后才出结果
+```
+
+暂停期间的换光/闪灭**不影响这张样片的结论**（结论窗口止于第五字节），但服务
+置 `need_recalibrate=true`，**下一张须先重标白板**。
+
+以上新增场景由 [`scripts/selftest_lightbox.py`](scripts/selftest_lightbox.py)
+自动断言（当前 **54 项检查全部通过**）。
+
 ---
 
 ## 5. 进程与 PTY 拓扑
@@ -233,18 +316,21 @@ PID/阶段/实读 hex、最近色码、事件流与原始状态 JSON；可点击
 ├── .dockerignore
 ├── requirements.txt           空依赖说明（仅标准库）
 ├── app/
-│   ├── server.py              联调 API + PTY/状态机编排（单文件标准库）
+│   ├── server.py              联调 API + PTY/灯箱/状态机编排（单文件标准库）
 │   └── static/index.html      维修网页控制台（零依赖）
 ├── src/
-│   ├── calib_head.c           标定五字节读取 ELF 源码
-│   └── sample_recorder.c      常驻录号进程 ELF 源码
+│   ├── calib_head.c           标定五字节读取 ELF 源码（含 --hold-after-full）
+│   ├── sample_recorder.c      常驻录号进程 ELF 源码
+│   └── light_box.c            独立灯箱模拟 ELF 源码（初始日光/切光/闪灭）
 ├── bin/
 │   ├── calib_head             已编译 Linux x86-64 ELF（附录交付物）
-│   └── sample_recorder        已编译 Linux x86-64 ELF
+│   ├── sample_recorder        已编译 Linux x86-64 ELF
+│   └── light_box              已编译 Linux x86-64 ELF（灯箱模拟）
 ├── scripts/
-│   ├── build_binaries.sh      gcc 编译两个 ELF
+│   ├── build_binaries.sh      gcc 编译三个 ELF
 │   ├── selftest.py            73 项端到端断言（纯标准库）
-│   ├── run_e2e.sh             本地一键：构建+起服务+自测
+│   ├── selftest_lightbox.py   54 项灯箱/白板/测样/暂停断言（纯标准库）
+│   ├── run_e2e.sh             本地一键：构建+起服务+两套自测
 │   └── demo_curl.sh           按任务书顺序的 curl 联调演示
 └── docs/
     ├── API.md                 API 字段与状态机详细参考
